@@ -77,12 +77,20 @@
 | POST | `/v1/chat/completions` | 普通回复和 SSE 流式回复 |
 | POST | `/v1/images/generations` | 图片生成 |
 | GET | `/media/{filename}` | 带 API Key 下载已生成文件 |
+| GET | `/api/library?kind=image` 或 `kind=video` | 按类型查看本机作品 |
+| POST | `/api/videos/generations` | 本项目的视频生成扩展，正文为 `{"prompt":"描述"}` |
 
 除健康检查和静态控制台外，管理接口、模型接口和媒体下载均要求 `Authorization: Bearer <API Key>`。浏览器跨站访问默认关闭，原生桌面客户端可以使用 HTTP API。
 
 对话支持文本和通过 `image_url` 传入的 `data:image/...;base64,...` 图片，最多 4 张，单张 10 MiB，总计 24 MiB。不从任意远程 URL 下载参考图片。
 
-多轮对话会把客户端传来的历史消息合并为本次上下文，每次调用使用新的上游会话。部分 OpenAI 参数和能力不受支持，尤其是工具调用、Responses API、音频和视频生成接口。请先用简单的文本聊天测试客户端兼容性。
+多轮对话会把客户端传来的历史消息合并为本次上下文，每次调用使用新的上游会话。工具调用、Responses API 和音频接口尚未接入。视频生成提供本项目扩展接口，未实现 OpenAI 的异步 Videos API。
+
+当前版本不能直接作为 Codex 的模型提供方。Codex 的自定义模型配置使用 Responses 协议，本项目目前只有 Chat Completions，缺少 Responses 事件和工具调用支持。依据为 [Codex 官方配置 schema](https://github.com/openai/codex/blob/main/codex-rs/core/config.schema.json) 中的 WireApi 定义。
+
+网页有三个独立模式。文字对话保留聊天中的文字、图片和视频；图片生成仅显示本机图片作品；视频生成仅显示本机视频作品。两个作品库会按媒体实际类型读取本地文件，重启后仍可查看，最多显示最新 100 个作品。每个模式单独保留尚未发送的输入，不会把生成页的描述放入文字对话历史。
+
+Muse 的云端桌面画面、浏览器接管、键鼠控制尚未接入本项目。聊天里出现“已打开浏览器”等回复，不会在本地网页产生可交互的桌面。可以通过网页上的入口前往 Muse 官网，并使用对应账号查看或接管。
 
 当前接口会明确拒绝 `temperature`、`top_p`、`max_tokens`、`max_completion_tokens` 等无法透传的采样或输出限制参数。连接第三方客户端时请移除这些参数。图片接口的 `size` 和多张数量通过提示词表达，实际尺寸与数量以上游结果为准。上游不提供 token 统计，因此返回的 `usage` 为 `null`。
 
@@ -167,10 +175,12 @@ go build -trimpath -o bin/muse-local.exe ./cmd/muse-local
 
 自动测试使用模拟后端，不需要 Muse 账号，不消耗上游额度。真实登录、账号资格、网络连通性和生成效果必须使用你有权使用的真实账号另行验证。
 
-本次交付已通过 Go 单元测试、`go vet`、6 项前端行为测试和本机 HTTP 冒烟测试。Windows 环境缺少 cgo 编译器，未执行 Go race detector。
+本次交付已通过 Go 单元测试、`go vet`、7 项前端行为测试和本机 HTTP 冒烟测试。Windows 环境缺少 cgo 编译器，未执行 Go race detector。
 
 依赖固定到上游提交 `573014e7fca56a223b58392ff19cca087e0816d0`，并存放于 `vendor/`。已修复上游对 VM 状态 `UNKNOWN` 的兼容问题，细节见 [VENDOR_PATCHES.md](VENDOR_PATCHES.md)。未改动密码算法或底层加密协议。
 
 聊天等待提示会显示已等待时间。总超时现在也覆盖初次连接建立，避免连接阶段长时间占用账号。
 
 已使用本机保存的账号验证实际网关连接和流式聊天。2026 年 12 月 28 日，网页发送“在吗”后正常显示回复。该结果证明本次文本聊天链路可用，图片生成与其他账号仍需分别验证。
+
+视频生成扩展也已进行一次真实测试，约 17 秒返回 2 秒、1280×720 的 MP4。图片和视频作品库已使用本机已有文件验证类型隔离与预览。

@@ -25,6 +25,8 @@ func New(opts Options) http.Handler {
 	mux.Handle("/api/", opts.Accounts)
 	mux.Handle("/v1/", opts.API)
 	mux.Handle("/media/", opts.API)
+	mux.Handle("/api/library", opts.API)
+	mux.Handle("/api/videos/generations", opts.API)
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"base_url": opts.BaseURL + "/v1", "api_key": opts.APIKey,

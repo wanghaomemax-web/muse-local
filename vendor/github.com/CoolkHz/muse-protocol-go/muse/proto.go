@@ -719,6 +719,11 @@ func mediaHistoryInProgress(events []map[string]any) bool {
 
 func mediaLifecycle(payload map[string]any) (active, completed bool) {
 	md, _ := payload["metadata"].(map[string]any)
+	// A completed commentary message is progress, not completion of the media
+	// turn. The message carrying the generated file can arrive afterwards.
+	if str(md, "message_kind") == "commentary" || str(payload, "recipient") == "commentary" {
+		return true, false
+	}
 	if streaming, _ := md["streaming"].(bool); streaming {
 		return true, false
 	}

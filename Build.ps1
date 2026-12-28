@@ -7,6 +7,8 @@ if (-not (Test-Path -LiteralPath $goPath)) {
 }
 & $goPath test ./...
 if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+& $goPath test ./vendor/github.com/CoolkHz/muse-protocol-go/muse
+if ($LASTEXITCODE -ne 0) { throw 'Media compatibility tests failed.' }
 & $goPath vet ./...
 if ($LASTEXITCODE -ne 0) { throw 'Static checks failed.' }
 $nodeCommand = Get-Command node -ErrorAction SilentlyContinue

@@ -60,6 +60,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if requireMethod(w, r, http.MethodPost) {
 			h.images(w, r)
 		}
+	case "/api/videos/generations":
+		if requireMethod(w, r, http.MethodPost) {
+			h.videos(w, r)
+		}
+	case "/api/library":
+		if requireMethod(w, r, http.MethodGet) {
+			h.library(w, r)
+		}
 	default:
 		if strings.HasPrefix(r.URL.Path, "/media/") {
 			if requireMethod(w, r, http.MethodGet) {

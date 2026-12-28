@@ -175,3 +175,44 @@ test("canceling a pending login clears local form secrets and keeps the account 
   assert.equal(app.element("login-cancel").classes.has("hidden"), true);
   assert.equal(app.requests.some((request) => request.url.includes("logout") || request.url.includes("/accounts/remove")), false);
 });
+
+test("chat image and video modes have independent content and generation routes", async () => {
+  let imageReady = false;
+  let videoReady = false;
+  const app = await createApp({ fetch(url, init) {
+    if (url === "/v1/chat/completions") return new Response('data: {"choices":[{"delta":{"content":"文字对话保留在这里"}}]}\n\ndata: [DONE]\n\n', { headers: { "Content-Type": "text/event-stream" } });
+    if (url === "/api/library?kind=image") return jsonResponse({ data: imageReady ? [{ kind: "image", url: "/media/picture.png", filename: "picture.png", created_at: "2026-12-28T10:00:00Z" }] : [] });
+    if (url === "/api/library?kind=video") return jsonResponse({ data: videoReady ? [{ kind: "video", url: "/media/movie.mp4", filename: "movie.mp4", created_at: "2026-12-28T10:00:00Z" }] : [] });
+    if (url === "/v1/images/generations") { imageReady = true; assert.equal(JSON.parse(init.body).response_format, "url"); return jsonResponse({ data: [{ url: "/media/picture.png" }] }); }
+    if (url === "/api/videos/generations") { videoReady = true; assert.equal(JSON.parse(init.body).prompt, "无声山间云雾视频"); return jsonResponse({ data: [{ url: "/media/movie.mp4" }] }); }
+    if (url === "/media/picture.png") return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "Content-Type": "image/png" } });
+    if (url === "/media/movie.mp4") return new Response(new Uint8Array([0, 0, 0, 24]), { headers: { "Content-Type": "video/mp4" } });
+  } });
+  app.element("prompt").value = "在吗";
+  await app.element("send-button").click();
+  const chatHistory = app.storage.get("muse-local-chat");
+  app.element("prompt").value = "尚未发送的对话草稿";
+  await app.element("mode-image").click();
+  await new Promise(setImmediate);
+  assert.equal(app.element("chat-scroll").classes.has("hidden"), true);
+  assert.equal(app.element("gallery-scroll").classes.has("hidden"), false);
+  app.element("prompt").value = "山间云雾图片";
+  await app.element("send-button").click();
+  await new Promise(setImmediate);
+  assert.equal(app.storage.get("muse-local-chat"), chatHistory);
+  assert.equal(app.element("gallery-grid").children[0].children[0].children[0].tagName, "img");
+  assert.equal(app.element("gallery-grid").textContent.includes("文字对话"), false);
+  await app.element("mode-video").click();
+  await new Promise(setImmediate);
+  assert.equal(app.element("gallery-grid").children.length, 0);
+  app.element("prompt").value = "无声山间云雾视频";
+  await app.element("send-button").click();
+  await new Promise(setImmediate);
+  assert.equal(app.element("gallery-grid").children[0].children[0].children[0].tagName, "video");
+  assert.equal(app.storage.get("muse-local-chat"), chatHistory);
+  await app.element("mode-chat").click();
+  assert.equal(app.element("prompt").value, "尚未发送的对话草稿");
+  assert.equal(app.element("chat-scroll").classes.has("hidden"), false);
+  assert.ok(app.element("messages").textContent.includes("文字对话保留在这里"));
+  assert.equal(app.requests.filter((request) => request.url === "/v1/chat/completions").length, 1);
+});

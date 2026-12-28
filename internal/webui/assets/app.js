@@ -9,6 +9,8 @@
   let messages = [];
   let attachments = [];
   let mode = "chat";
+  const drafts = { chat: "", image: "", video: "" };
+  let galleryGeneration = 0;
   let authMode = "otp";
   let currentStatus = null;
   let currentJob = "";
@@ -20,6 +22,7 @@
   let loginSubmitting = false;
   let loginCanceling = false;
   const mediaURLs = new Set();
+  const galleryURLs = new Set();
 
   function getStored(key) {
     try { return sessionStorage.getItem(key); } catch { return null; }
@@ -91,15 +94,26 @@
   }
   function setMode(next) {
     if (requestController) return;
+    if (!["chat", "image", "video"].includes(next)) return;
+    drafts[mode] = $("prompt").value;
     mode = next;
+    $("prompt").value = drafts[mode];
     $("mode-chat").classList.toggle("selected", mode === "chat");
     $("mode-image").classList.toggle("selected", mode === "image");
-    $("composer-model").textContent = mode === "image" ? "Muse Image · 单张生成" : "Muse · 自动选择可用账号";
-    $("prompt").placeholder = mode === "image" ? "描述你想生成的图片…" : "给 Muse 一条消息…";
-    $("attach-button").disabled = mode === "image";
-    $("composer-help").textContent = mode === "image"
-      ? "图片生成可能需要较长时间 · 图片模式暂不支持参考图"
+    $("mode-video").classList.toggle("selected", mode === "video");
+    hidden($("chat-scroll"), mode !== "chat");
+    hidden($("gallery-scroll"), mode === "chat");
+    hidden($("cloud-browser-note"), mode !== "chat");
+    hidden($("clear-chat"), mode !== "chat");
+    hidden($("attachments"), mode !== "chat" || !attachments.length);
+    $("composer-model").textContent = mode === "image" ? "Muse Image · 图片生成" : mode === "video" ? "Muse Video · 视频生成" : "Muse · 自动选择可用账号";
+    $("prompt").placeholder = mode === "image" ? "描述你想生成的图片…" : mode === "video" ? "描述视频内容、时长和画面比例…" : "给 Muse 一条消息…";
+    $("attach-button").disabled = mode !== "chat";
+    $("composer-help").textContent = mode !== "chat"
+      ? "生成可能需要几分钟 · 作品保存在本机媒体库 · 不会加入文字对话记录"
       : "Enter 发送 · Shift + Enter 换行 · 结果可能有误，请核对重要信息";
+    hidden($("generation-status"), true);
+    if (mode === "chat") renderHistory(); else loadGallery();
   }
 
   const stageLabels = {
@@ -422,7 +436,7 @@
   }
 
   function scrollChat() {
-    requestAnimationFrame(() => { $("chat-scroll").scrollTop = $("chat-scroll").scrollHeight; });
+    requestAnimationFrame(() => { if (mode === "chat") $("chat-scroll").scrollTop = $("chat-scroll").scrollHeight; });
   }
   function textContentOf(content) {
     if (typeof content === "string") return content;
@@ -439,6 +453,7 @@
   function revokeMedia() {
     for (const url of mediaURLs) URL.revokeObjectURL(url);
     mediaURLs.clear();
+    galleryURLs.clear();
   }
   function addMessage(role, content = "", options = {}) {
     hidden($("welcome"), true);
@@ -471,7 +486,7 @@
     scrollChat();
     return { article, body };
   }
-  async function appendMedia(parent, rawPath, name) {
+  async function appendMedia(parent, rawPath, name, expectedKind) {
     let mediaPath;
     try {
       const target = new URL(rawPath, location.origin);
@@ -481,8 +496,10 @@
     try {
       const response = await api(mediaPath);
       const blob = await response.blob();
+      if (expectedKind && !blob.type.startsWith(expectedKind + "/")) return false;
       const url = URL.createObjectURL(blob);
       mediaURLs.add(url);
+      if (expectedKind) galleryURLs.add(url);
       let element;
       if (blob.type.startsWith("image/")) {
         element = document.createElement("img");
@@ -503,7 +520,40 @@
       link.textContent = "下载生成文件 ↗";
       parent.append(link);
       scrollChat();
-    } catch { /* Text is retained if a generated file cannot be loaded. */ }
+      return true;
+    } catch { return false; }
+  }
+  async function loadGallery() {
+    if (mode === "chat" || !apiKey) return;
+    const kind = mode;
+    const generation = ++galleryGeneration;
+    for (const url of galleryURLs) { URL.revokeObjectURL(url); mediaURLs.delete(url); }
+    galleryURLs.clear();
+    $("gallery-title").textContent = kind === "image" ? "生成的图片" : "生成的视频";
+    $("gallery-description").textContent = kind === "image" ? "只展示本机已保存的图片，包含对话中生成的图片。" : "只展示本机已保存的视频，包含对话中生成的视频。";
+    $("gallery-grid").replaceChildren();
+    $("gallery-empty").textContent = "正在读取作品…";
+    hidden($("gallery-empty"), false);
+    try {
+      const payload = await apiJSON("/api/library?kind=" + kind);
+      if (generation !== galleryGeneration || mode !== kind) return;
+      const items = Array.isArray(payload.data) ? payload.data.filter((item) => item.kind === kind) : [];
+      hidden($("gallery-empty"), items.length > 0);
+      $("gallery-empty").textContent = kind === "image" ? "还没有图片，在下方输入描述开始生成。" : "还没有视频，在下方输入描述开始生成。";
+      for (const item of items) {
+        const card = document.createElement("article"); card.className = "gallery-card";
+        const preview = document.createElement("div"); preview.className = "gallery-preview";
+        const caption = document.createElement("div"); caption.className = "gallery-caption";
+        caption.textContent = (kind === "image" ? "图片" : "视频") + " · " + new Date(item.created_at).toLocaleString("zh-CN");
+        card.append(preview, caption); $("gallery-grid").append(card);
+        appendMedia(preview, item.url, item.filename, kind).then((shown) => {
+          if (!shown) { const note = document.createElement("span"); note.textContent = "文件暂时无法预览，请稍后刷新。"; preview.append(note); }
+        });
+      }
+    } catch (error) {
+      if (generation !== galleryGeneration || mode !== kind) return;
+      $("gallery-empty").textContent = errorText(error);
+    }
   }
   function renderMediaLinks(parent, content) {
     const found = new Set();
@@ -526,9 +576,10 @@
   function setRequestBusy(busy) {
     $("send-button").disabled = busy;
     $("prompt").disabled = busy;
-    $("attach-button").disabled = busy || mode === "image";
+    $("attach-button").disabled = busy || mode !== "chat";
     $("mode-chat").disabled = busy;
     $("mode-image").disabled = busy;
+    $("mode-video").disabled = busy;
     $("clear-chat").disabled = busy;
     hidden($("stop-button"), !busy);
   }
@@ -577,25 +628,32 @@
     const prompt = $("prompt").value.trim();
     if (!prompt) return;
     if (!currentStatus?.connected) { toast("请先添加或启用一个 Muse 账号。"); showView("accounts"); return; }
-    if (mode === "image" && attachments.length) { toast("图片模式暂不支持参考图，请移除附件后再生成。"); return; }
-    const content = attachments.length
+    const activeMode = mode;
+    const content = activeMode === "chat" && attachments.length
       ? [{ type: "text", text: prompt }, ...attachments.map((attachment) => ({ type: "image_url", image_url: { url: attachment.data } }))]
       : prompt;
-    addMessage("user", content);
-    if (mode === "chat") messages.push({ role: "user", content });
+    let reply = null;
+    if (activeMode === "chat") {
+      addMessage("user", content);
+      messages.push({ role: "user", content });
+      attachments = [];
+      renderAttachments();
+      reply = addMessage("assistant", "", { pending: true });
+    }
     $("prompt").value = "";
-    attachments = [];
-    renderAttachments();
-    const reply = addMessage("assistant", "", { pending: true });
+    drafts[activeMode] = "";
     let assistantText = "";
     const waitStarted = Date.now();
     let waitTimer;
+    const setGenerationStatus = (text) => {
+      $("generation-status").textContent = text;
+      hidden($("generation-status"), !text);
+    };
     const updateWaiting = () => {
-      if (mode !== "chat" || assistantText) return;
+      if (assistantText) return;
       const seconds = Math.floor((Date.now() - waitStarted) / 1000);
-      reply.body.textContent = seconds < 20
-        ? `正在连接 Muse 并等待回复… ${seconds} 秒`
-        : `已等待 ${seconds} 秒，Muse 尚未返回回复。连接失败或超时后会显示原因。`;
+      if (reply) reply.body.textContent = `正在连接 Muse 并等待回复… ${seconds} 秒`;
+      else setGenerationStatus(`正在生成${activeMode === "image" ? "图片" : "视频"}… 已等待 ${seconds} 秒`);
       waitTimer = setTimeout(updateWaiting, 1000);
     };
     requestController = new AbortController();
@@ -603,41 +661,7 @@
     showNotice("");
     updateWaiting();
     try {
-      if (mode === "image") {
-        reply.body.textContent = "正在生成图片，请稍候…";
-        const response = await api("/v1/images/generations", {
-          method: "POST", signal: requestController.signal,
-          body: JSON.stringify({ model: "muse-image", prompt, n: 1, response_format: "b64_json" })
-        });
-        const payload = await response.json();
-        reply.body.textContent = "";
-        if (!Array.isArray(payload.data) || !payload.data.length) throw new Error("上游没有返回可显示的图片。");
-        let displayed = 0;
-        for (const item of payload.data) {
-          if (typeof item.b64_json === "string" && /^[A-Za-z0-9+/=\r\n]+$/.test(item.b64_json)) {
-            const encoded = item.b64_json.replace(/[\r\n]/g, "");
-            const [mime, extension] = encoded.startsWith("/9j/") ? ["image/jpeg", "jpg"]
-              : encoded.startsWith("R0lGOD") ? ["image/gif", "gif"]
-              : encoded.startsWith("UklGR") ? ["image/webp", "webp"] : ["image/png", "png"];
-            const image = document.createElement("img");
-            image.className = "message-image";
-            image.src = `data:${mime};base64,${encoded}`;
-            image.alt = prompt;
-            reply.body.append(image);
-            const link = document.createElement("a");
-            link.className = "media-download";
-            link.href = image.src;
-            link.download = "muse-image-" + Date.now() + "." + extension;
-            link.textContent = "下载图片 ↗";
-            reply.body.append(link);
-            displayed++;
-          } else if (typeof item.url === "string") {
-            await appendMedia(reply.body, item.url, "Muse 生成的图片");
-            if (reply.body.childElementCount) displayed++;
-          }
-        }
-        if (!displayed) throw new Error("返回的图片格式无法显示，请检查本地生成文件。");
-      } else {
+      if (activeMode === "chat") {
         const response = await api("/v1/chat/completions", {
           method: "POST", signal: requestController.signal,
           body: JSON.stringify({ model: "muse", messages: messages.slice(-50), stream: true })
@@ -650,21 +674,33 @@
         });
         if (!assistantText) reply.body.textContent = "本次回复没有文本内容。";
         renderMediaLinks(reply.body, assistantText);
+      } else {
+        const endpoint = activeMode === "image" ? "/v1/images/generations" : "/api/videos/generations";
+        const body = activeMode === "image" ? { model: "muse-image", prompt, n: 1, response_format: "url" } : { prompt };
+        const response = await api(endpoint, { method: "POST", signal: requestController.signal, body: JSON.stringify(body) });
+        const payload = await response.json();
+        if (!Array.isArray(payload.data) || !payload.data.length) throw new Error("上游没有返回可显示的生成文件。");
+        clearTimeout(waitTimer);
+        setGenerationStatus("生成完成，作品已加入本机媒体库。");
+        await loadGallery();
       }
     } catch (error) {
-      const canceled = error?.name === "AbortError";
-      const message = canceled
+      const message = error?.name === "AbortError"
         ? "已停止本地等待。上游任务和计费可能继续，请检查后再决定是否重新发送。"
         : errorText(error);
-      if (!assistantText && mode === "chat") reply.article.remove();
-      if (mode === "image" && reply.body.textContent === "正在生成图片，请稍候…") reply.article.remove();
-      addMessage("error", message);
+      clearTimeout(waitTimer);
+      if (activeMode === "chat") {
+        if (!assistantText) reply.article.remove();
+        addMessage("error", message);
+      } else {
+        setGenerationStatus(message);
+      }
     } finally {
       clearTimeout(waitTimer);
-      if (mode === "chat" && assistantText) messages.push({ role: "assistant", content: assistantText });
+      if (activeMode === "chat" && assistantText) messages.push({ role: "assistant", content: assistantText });
       if (messages.length > 50) messages = messages.slice(-50);
       saveHistory();
-      reply.article.classList.remove("pending");
+      if (reply) reply.article.classList.remove("pending");
       requestController = null;
       setRequestBusy(false);
       $("prompt").focus();
@@ -672,6 +708,7 @@
       pollStatus();
     }
   }
+
 
   function renderAttachments() {
     const box = $("attachments");
@@ -733,6 +770,8 @@
   });
   $("mode-chat").addEventListener("click", () => setMode("chat"));
   $("mode-image").addEventListener("click", () => setMode("image"));
+  $("mode-video").addEventListener("click", () => setMode("video"));
+  $("refresh-gallery").addEventListener("click", () => loadGallery());
   $("connection-button").addEventListener("click", () => apiKey ? showView("accounts") : showKeyDialog());
   $("add-account").addEventListener("click", () => openAccountDialog());
   $("empty-add-account").addEventListener("click", () => openAccountDialog());
