@@ -1,0 +1,19 @@
+[Unit]
+Description=Muse Local account pool
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=muse-local
+Group=muse-local
+WorkingDirectory=/opt/muse-local
+ExecStart=/opt/muse-local/muse-local --listen 127.0.0.1:8317 --data-dir /opt/muse-local/data
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=15
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
